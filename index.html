@@ -1893,18 +1893,23 @@ function renderOuts(){
 $('#b-zip').addEventListener('click',async()=>{if(outs.length)saveFile('صور-محولة.zip',await zipOf(outs))});
 
 /* ---------- text extraction from pdf ---------- */
+const AR_PF=/[\uFB50-\uFDFF\uFE70-\uFEFF]/;
+function arNorm(s){return AR_PF.test(s)?s.normalize('NFKC'):s}
+function arSwapFix(all){const fixes=[];for(const L of ['م','ح','ج','خ']){const W=new RegExp('(^|[\\s(«"\\-])([وبفك]?)ا'+L+'ل ?(?=[\\u0621-\\u064A])','g'),R=new RegExp('(^|[\\s(«"\\-])([وبفك]?)ال'+L,'g');const w=(all.match(W)||[]).length,r=(all.match(R)||[]).length;if(w>=2&&w>r*2)fixes.push([W,'$1$2ال'+L])}
+  return fixes.length?s=>fixes.reduce((t,[re,to])=>t.replace(re,to),s):null}
 async function pageRows(page){
   const tc=await page.getTextContent();const rows=[];
-  for(const it of tc.items){if(!('str' in it)||!it.str||!it.str.trim()&&!it.width)continue;
+  for(const it0 of tc.items){if(!('str' in it0)||!it0.str||!it0.str.trim()&&!it0.width)continue;const it=Object.assign({},it0,{str:arNorm(it0.str)});
     const fs=Math.hypot(it.transform[2],it.transform[3])||it.height||10;
     const y=it.transform[5],x=it.transform[4],tol=Math.max(2,fs*0.5);
     let r=rows.find(r=>Math.abs(r.y-y)<=tol);if(!r){r={y,items:[]};rows.push(r)}r.items.push({x,w:it.width||0,s:it.str,fs})}
   rows.sort((a,b)=>b.y-a.y);
+  const fx=arSwapFix(rows.map(r=>r.items.map(i=>i.s).join(' ')).join(' '));if(fx)rows.forEach(r=>r.items.forEach(i=>{i.s=fx(i.s)}));
   return rows.map(r=>{const rtl=AR.test(r.items.map(i=>i.s).join(''));r.items.sort((a,b)=>rtl?b.x-a.x:a.x-b.x);r.rtl=rtl;r.fs=Math.max(...r.items.map(i=>i.fs));return r});
 }
 function rowText(r){let s='',prev=null;
   for(const it of r.items){if(prev){const gap=r.rtl?prev.x-(it.x+it.w):it.x-(prev.x+prev.w);if(gap>it.fs*0.15&&!/\s$/.test(s)&&!/^\s/.test(it.s))s+=' '}s+=it.s;prev=it}
-  return s.replace(/\s+/g,' ').trim()}
+  s=s.replace(/\s+/g,' ').trim();if(!r.rtl)s=s.replace(/^([.,:;!?]+)\s*([A-Za-z0-9].*)$/,'$2$1');return s}
 function rowCells(r){const cells=[];let cur='',prev=null;
   for(const it of r.items){if(prev){const gap=r.rtl?prev.x-(it.x+it.w):it.x-(prev.x+prev.w);
       if(gap>Math.max(it.fs*1.1,6)){cells.push(cur.trim());cur=''}else if(gap>it.fs*0.15&&!/\s$/.test(cur))cur+=' '}
@@ -1914,11 +1919,12 @@ function cellValue(s){const t=toLatinDigits(s).replace(/[,،٬]/g,'').replace(/�
 async function pdfToMd(pdf,idxs,opt,onProg){
   const pages=[];const sizes=[];
   for(let n=0;n<idxs.length;n++){onProg&&onProg(n);const p=await pdf.getPage(idxs[n]+1);const rows=await pageRows(p);rows.forEach(r=>{r.t=rowText(r);if(r.t)sizes.push([r.fs,r.t.length])});pages.push({n:idxs[n]+1,rows})}
-  if(!sizes.length)return '';
+  if(!sizes.length)return opt.split?pages.map(()=>''):'';
   sizes.sort((a,b)=>a[0]-b[0]);const tot=sizes.reduce((s,x)=>s+x[1],0);let acc=0,body=sizes[0][0];for(const [f,l] of sizes){acc+=l;if(acc>=tot/2){body=f;break}}
-  const out=[];
+  let out=[];const per=[];
   pages.forEach((pg,pi)=>{
-    if(opt.pages&&pi>0)out.push('---');
+    if(opt.split){if(pi>0){per.push(out.join('\n\n'));out=[]}}
+    else if(opt.pages&&pi>0)out.push('---');
     let para=[],prevY=null;const flush=()=>{if(para.length){out.push(para.join(' '));para=[]}};
     const rows=pg.rows.filter(r=>r.t);
     for(let i=0;i<rows.length;i++){const r=rows[i];
@@ -1934,6 +1940,7 @@ async function pdfToMd(pdf,idxs,opt,onProg){
     }
     flush();
   });
+  if(opt.split){per.push(out.join('\n\n'));return per.map(x=>x.replace(/\n{3,}/g,'\n\n').trim())}
   return out.join('\n\n').replace(/\n{3,}/g,'\n\n')+'\n';
 }
 
@@ -1987,12 +1994,17 @@ $('#b-pdfconv').addEventListener('click',async()=>{
       for(let n=0;n<idxs.length;n++){prog(n);const p=await PC.pdf.getPage(idxs[n]+1);const c=await renderToCanvas(p,undefined,scale);blocks.push({img:await canvasBlob(c,'image/jpeg',0.85),w:c.width,h:c.height});c.width=c.height=0}
       const blob=await buildDocx(blocks);busy.close();await deliver('pdfconv',base+'.docx',blob,idxs.length+' صفحة');
     }else if(out==='md'){
-      const md=await pdfToMd(PC.pdf,idxs,{tables:true,heads:true,pages:false},prog);busy.close();if(!md.trim()){noText();return}
+      const ocrStep=(k,n,mode,pr)=>busy.step('قراءة الصفحات بالصور '+(k+1)+' من '+n+(mode==='local'&&pr?' · '+Math.round(pr*100)+'%':''),(k+(pr||0))/n);
+      const r=await pdfSmartText(PC.pdf,prog,ocrStep,idxs);const md=r.md;busy.close();if(!md.trim()){noText();return}if(r.ocr)toast('قرأنا نص '+r.ocr+' من الصفحات من صورها لأن نصها داخل الملف تالف أو ممسوح');
       await deliver('pdfconv',base+'.md',new Blob([md],{type:'text/markdown'}));
     }else{
       const pages=[];let any=false;
       for(let n=0;n<idxs.length;n++){prog(n);const p=await PC.pdf.getPage(idxs[n]+1);const rows=await pageRows(p);if(rows.length)any=true;pages.push({n:idxs[n]+1,rows})}
+      let ocrN=0;if(['txt','docx-text','html'].includes(out)){for(let k=0;k<pages.length;k++){const pgx=pages[k];const lines=pgx.rows.map(rowText).filter(Boolean);if(!textBad(lines.join(' ')))continue;
+          try{const t=await ocrPage(PC.pdf,pgx.n,(mode,pr)=>busy.step('قراءة الصفحة '+pgx.n+' من صورتها'+(mode==='local'&&pr?' · '+Math.round(pr*100)+'%':''),k/pages.length));const ls=t.split('\n').map(x=>x.replace(/^#+\s*|\*\*/g,'').trim()).filter(Boolean);
+            if(ls.length){pgx.rows=ls.map(x=>({t:x,rtl:AR.test(x),items:[{x:0,w:0,s:x,fs:10}],fs:10}));ocrN++;any=true}}catch(e){console.error(e)}}}
       if(!any){busy.close();noText();return}
+      if(ocrN)toast('قرأنا نص '+ocrN+' من الصفحات من صورها لأن نصها داخل الملف تالف أو ممسوح');
       let blob,name;
       if(out==='txt'){blob=new Blob(['﻿'+pages.map(p=>'— صفحة '+p.n+' —\n'+p.rows.map(rowText).filter(Boolean).join('\n')).join('\n\n')],{type:'text/plain'});name=base+'.txt'}
       else if(out==='docx-text'){blob=await buildDocx(pages.map(p=>({lines:p.rows.map(rowText).filter(Boolean)})));name=base+'.docx'}
@@ -2566,8 +2578,17 @@ $('#md-copy').addEventListener('click',()=>{const t=$('#md-text');navigator.clip
 $('#md-zip').addEventListener('click',async()=>{if(mdOuts.length)saveFile('markdown.zip',await zipOf(mdOuts.map(o=>({name:o.name,blob:new Blob([o.md])}))))});
 
 /* ---------- shared text helpers ---------- */
-async function fileToText(f,onProg){
-  if(isPdf(f)){const pdf=await openPdf(await readBytes(f));return await pdfToMd(pdf,[...Array(pdf.numPages).keys()],{tables:true,heads:true,pages:false},onProg)}
+function textBad(t){const s=(t||'').replace(/\s+/g,'');if(s.length<15)return 'empty';const bad=(s.match(/[\uFFFD\uE000-\uF8FF\u0000-\u0008]/g)||[]).length;if(bad>=3&&bad>s.length*0.004)return 'broken';
+  const letters=(s.match(/\p{L}/gu)||[]).length;if(letters<s.length*0.35)return 'broken';return ''}
+async function ocrPage(pdf,n,onMsg){const page=await pdf.getPage(n);const v=page.getViewport({scale:1});const c=await renderToCanvas(page,undefined,Math.min(3,2200/Math.max(v.width,v.height)));
+  try{const sample=await getSample();if(sample){const lim=await sample.limits().catch(()=>null);if(lim&&lim.images){onMsg&&onMsg('ai');const r=await sample('Transcribe all of the text in this page image exactly as written, in its original language(s). Keep the reading order. Use Markdown: headings for titles, lists for lists and Markdown tables for tables. Do not translate, summarize or comment. Output only the text.',{images:[await canvasBlob(c,'image/jpeg',0.9)]});return r.text.trim()}}}catch(e){if(e&&e.code==='cancelled')throw e}
+  onMsg&&onMsg('local');return await tessRead(c,m=>{if(m.status==='recognizing text')onMsg&&onMsg('local',m.progress)})}
+async function pdfSmartText(pdf,onProg,report,idxs){idxs=idxs||[...Array(pdf.numPages).keys()];const per=await pdfToMd(pdf,idxs,{tables:true,heads:true,split:true},onProg);
+  const bad=[];per.forEach((t,i)=>{if(textBad(t))bad.push(i)});
+  for(let k=0;k<bad.length;k++){const i=bad[k];report&&report(k,bad.length);try{per[i]=await ocrPage(pdf,idxs[i]+1,(mode,p)=>report&&report(k,bad.length,mode,p))}catch(e){if(e&&e.code==='cancelled')throw e;console.error(e)}}
+  const md=per.filter(t=>t&&t.trim()).join('\n\n');return {md:md+'\n',ocr:bad.length,total:per.length}}
+async function fileToText(f,onProg,onInfo){
+  if(isPdf(f)){const pdf=await openPdf(await readBytes(f));const r=await pdfSmartText(pdf,onProg,(k,n,mode,p)=>busy.step('قراءة الصفحات بالصور '+(k+1)+' من '+n+(mode==='local'&&p?' · '+Math.round(p*100)+'%':''),(k+(p||0))/n));onInfo&&onInfo(r);return r.md}
   if(/\.(md|markdown)$/i.test(f.name))return (await f.text()).replace(/\r\n?/g,'\n');
   return await fileToMd({file:f},{tables:true,heads:true,pages:false});
 }
@@ -2688,7 +2709,7 @@ function trAutoLang(t){$('#tr-lang').value=AR.test(t.slice(0,3000))?'English':'A
 handlers.translate=async files=>{const f=files[0];TR.name=f.name;TR.img=null;
   if(isImage(f)){TR.img=f;let th=null;try{th=thumbURL(await getSrc(f),160)}catch(_){}await docCard('tr',{name:f.name,meta:'صورة · سيُقرأ النص منها ويُترجم مباشرة',thumb:th});$('#tr-src').value='';trCount();return}
   busy.open('قراءة الملف');
-  try{const md=await fileToText(f,n=>busy.step('قراءة الصفحة '+(n+1)));busy.close();$('#tr-src').value=md;trCount();trAutoLang(md);
+  let info=null;try{const md=await fileToText(f,n=>busy.step('قراءة الصفحة '+(n+1)),r=>info=r);busy.close();$('#tr-src').value=md;trCount();trAutoLang(md);if(info&&info.ocr)toast(info.ocr===info.total?'الملف ممسوح ضوئياً، فقرأنا نصه من صور الصفحات. راجع النص قبل الترجمة':'نص '+info.ocr+' من الصفحات كان تالفاً داخل الملف، فقرأناه من صورة الصفحة');
     let pdf=null;await docCard('tr',{name:f.name,meta:fmtSize(f.size)+' · '+md.length.toLocaleString('en')+' حرف'});
     if(!md.trim())toast('لم يُعثر على نص. إذا كان الملف ممسوحاً ضوئياً استخدم «استخراج النص من الصور» أولاً','فتح الأداة',()=>openTool('ocr',[f]))}
   catch(e){busy.close();pdfErr(e)}};
@@ -2749,7 +2770,7 @@ $('#ocr-tr').addEventListener('click',()=>{const t=$('#ocr-out').value;if(!t.tri
 /* ask / summarize */
 const ASK={name:'',text:'',last:''};let askCtl=null;
 handlers.ask=async files=>{const f=files[0];busy.open('قراءة الملف');
-  try{const t=await fileToText(f,n=>busy.step('قراءة الصفحة '+(n+1)));busy.close();
+  let info=null;try{const t=await fileToText(f,n=>busy.step('قراءة الصفحة '+(n+1)),r=>info=r);busy.close();if(info&&info.ocr)toast('قرأنا نص '+info.ocr+' من الصفحات من صورها لأن نصها داخل الملف تالف');
     if(!t.trim()){toast('لم يُعثر على نص في الملف. إذا كان ممسوحاً ضوئياً استخدم «استخراج النص» أولاً');return}
     const LIM=150000;ASK.name=f.name;ASK.text=t.slice(0,LIM);
     await docCard('ask',{name:f.name,meta:fmtSize(f.size)+' · '+t.length.toLocaleString('en')+' حرف'+(t.length>LIM?' (سيُقرأ أول 150 ألف حرف)':'')});
