@@ -3,6 +3,8 @@
 // accounts (email + password), per-user items (templates, letters, signatures) in D1,
 // and per-user image files in R2 (binding FILES) or, when R2 is not bound, in D1.
 
+import { mailConfigured, sendMail, resetEmail } from './mail.js';
+
 const enc = new TextEncoder();
 const DAY = 86400;
 const SESSION_DAYS = 30;
@@ -13,6 +15,8 @@ const ID_RE = /^[A-Za-z0-9_-]{6,40}$/;
 const MAX_ITEMS_PER_KIND = 500;
 const MAX_FILE_BYTES = 2_000_000;
 const MAX_FILES_PER_USER = 300;
+const RESET_MINUTES = 30;
+const RESETS_PER_HOUR = 3;
 
 class HttpErr extends Error {
   constructor(status, code) { super(code); this.status = status; this.code = code; }
@@ -112,7 +116,53 @@ async function handleApi(req, env, url) {
   // header cross-site without a CORS preflight, which this API never approves.
   if (method !== 'GET' && method !== 'HEAD' && req.headers.get('x-waraqa') !== '1') throw new HttpErr(403, 'csrf');
 
-  if (path === '/api/health') return json({ ok: true, files: env.FILES ? 'r2' : 'd1' });
+  if (path === '/api/health') return json({ ok: true, files: env.FILES ? 'r2' : 'd1', mail: mailConfigured(env) });
+
+  if (path === '/api/forgot' && method === 'POST') {
+    const b = await readJson(req);
+    const email = String(b.email || '').trim().toLowerCase();
+    if (!EMAIL_RE.test(email)) throw new HttpErr(400, 'bad_email');
+    if (!mailConfigured(env)) throw new HttpErr(503, 'mail_off');
+    const user = await env.DB.prepare('SELECT id, name FROM users WHERE email = ?').bind(email).first();
+    // Same answer whether or not the address has an account, so nobody can probe for accounts.
+    if (!user) return json({ ok: true });
+    const recent = await env.DB.prepare('SELECT COUNT(*) AS n FROM password_resets WHERE user_id = ? AND created_at > ?')
+      .bind(user.id, now() - 3600).first();
+    if (recent && recent.n >= RESETS_PER_HOUR) return json({ ok: true });
+    const token = randomId(32);
+    await env.DB.prepare('DELETE FROM password_resets WHERE expires_at < ?').bind(now() - DAY).run();
+    await env.DB.prepare('INSERT INTO password_resets (token_hash, user_id, expires_at, used, created_at) VALUES (?, ?, ?, 0, ?)')
+      .bind(await sha256(token), user.id, now() + RESET_MINUTES * 60, now()).run();
+    const link = `${url.origin}/?reset=${token}`;
+    try {
+      await sendMail(env, { to: email, ...resetEmail(link, user.name) });
+    } catch (e) {
+      console.error('mail', e && e.message);
+      throw new HttpErr(502, 'mail_failed');
+    }
+    return json({ ok: true });
+  }
+
+  if (path === '/api/reset' && method === 'POST') {
+    const b = await readJson(req);
+    const token = String(b.token || '');
+    const password = String(b.password || '');
+    if (password.length < 8 || password.length > 200) throw new HttpErr(400, 'weak_password');
+    if (!/^[A-Za-z0-9_-]{20,80}$/.test(token)) throw new HttpErr(400, 'bad_token');
+    const th = await sha256(token);
+    const row = await env.DB.prepare('SELECT user_id, expires_at, used FROM password_resets WHERE token_hash = ?').bind(th).first();
+    if (!row || row.used || row.expires_at < now()) throw new HttpErr(400, 'bad_token');
+    const salt = crypto.getRandomValues(new Uint8Array(16));
+    await env.DB.batch([
+      env.DB.prepare('UPDATE users SET pass_hash = ?, salt = ? WHERE id = ?').bind(await hashPassword(password, salt), b64u(salt), row.user_id),
+      env.DB.prepare('UPDATE password_resets SET used = 1 WHERE user_id = ?').bind(row.user_id),
+      env.DB.prepare('DELETE FROM sessions WHERE user_id = ?').bind(row.user_id),
+    ]);
+    const u = await env.DB.prepare('SELECT id, email, name FROM users WHERE id = ?').bind(row.user_id).first();
+    await env.DB.prepare('DELETE FROM login_attempts WHERE email = ?').bind(u.email).run();
+    const sess = await createSession(env, u.id);
+    return json({ user: { id: u.id, email: u.email, name: u.name || '' } }, 200, { 'set-cookie': sessionCookie(sess, SESSION_DAYS * DAY) });
+  }
 
   if (path === '/api/signup' && method === 'POST') {
     const b = await readJson(req);
@@ -264,6 +314,8 @@ const SCHEMA = [
   'CREATE TABLE IF NOT EXISTS files (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, type TEXT NOT NULL, size INTEGER NOT NULL, data BLOB, created_at INTEGER NOT NULL)',
   'CREATE INDEX IF NOT EXISTS files_user ON files (user_id)',
   'CREATE TABLE IF NOT EXISTS login_attempts (email TEXT PRIMARY KEY, count INTEGER NOT NULL, first_at INTEGER NOT NULL)',
+  'CREATE TABLE IF NOT EXISTS password_resets (token_hash TEXT PRIMARY KEY, user_id TEXT NOT NULL, expires_at INTEGER NOT NULL, used INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL)',
+  'CREATE INDEX IF NOT EXISTS password_resets_user ON password_resets (user_id, created_at)',
 ];
 let schemaReady = null;
 function ensureSchema(env) {

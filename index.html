@@ -1261,10 +1261,25 @@ body.cat-view #groups .group>h2{display:none}
   <div class="seg"><label><input type="radio" name="acm" value="login" checked><span>لدي حساب</span></label><label><input type="radio" name="acm" value="signup"><span>حساب جديد</span></label></div>
   <div class="field" id="acct-name-f" hidden><label for="acct-name">الاسم</label><input type="text" id="acct-name" autocomplete="name"></div>
   <div class="field"><label for="acct-email">البريد الإلكتروني</label><input type="email" id="acct-email" autocomplete="email" dir="ltr"></div>
-  <div class="field"><label for="acct-pw">كلمة المرور</label><input type="password" id="acct-pw" autocomplete="current-password" dir="ltr"><span class="hint" id="acct-pw-hint" hidden>8 أحرف على الأقل</span></div>
+  <div class="field"><label for="acct-pw">كلمة المرور</label><input type="password" id="acct-pw" autocomplete="current-password" dir="ltr"><span class="hint" id="acct-pw-hint" hidden>8 أحرف على الأقل</span><button type="button" class="linkbtn" id="acct-forgot" style="align-self:flex-start;font-size:13.5px">نسيت كلمة المرور؟</button></div>
   <p class="acct-err" id="acct-err" role="alert"></p>
   <div class="prow2"><button class="btn primary" type="submit" id="acct-go">دخول</button><button class="btn" type="button" id="acct-cancel">إلغاء</button></div>
   <p class="hint">الحساب يحفظ قوالبك وتوقيعاتك وخطاباتك وسيرك الذاتية وفواتيرك لتجدها على أي جهاز. الملفات التي تحولها أو تعدلها لا تُرفع.</p>
+</form></div>
+<div class="modal top" id="forgot" hidden><form class="mcard" id="forgot-form" dir="rtl" novalidate>
+  <h2>نسيت كلمة المرور</h2>
+  <p class="hint">اكتب البريد الإلكتروني لحسابك، وسنرسل لك رابطاً لاختيار كلمة مرور جديدة.</p>
+  <div class="field"><label for="fg-email">البريد الإلكتروني</label><input type="email" id="fg-email" autocomplete="email" dir="ltr"></div>
+  <p class="acct-err" id="fg-msg" role="status"></p>
+  <div class="prow2"><button class="btn primary" type="submit" id="fg-go">إرسال الرابط</button><button class="btn" type="button" id="fg-cancel">رجوع</button></div>
+</form></div>
+<div class="modal top" id="reset" hidden><form class="mcard" id="reset-form" dir="rtl" novalidate>
+  <h2>كلمة مرور جديدة</h2>
+  <div class="field"><label for="rs-pw">كلمة المرور الجديدة</label><input type="password" id="rs-pw" autocomplete="new-password" dir="ltr"><span class="hint">8 أحرف على الأقل</span></div>
+  <div class="field"><label for="rs-pw2">تأكيد كلمة المرور</label><input type="password" id="rs-pw2" autocomplete="new-password" dir="ltr"></div>
+  <p class="acct-err" id="rs-err" role="alert"></p>
+  <div class="prow2"><button class="btn primary" type="submit" id="rs-go">حفظ وتسجيل الدخول</button><button class="btn" type="button" id="rs-cancel">إلغاء</button></div>
+  <p class="hint">بعد الحفظ يُسجَّل خروجك من كل الأجهزة الأخرى.</p>
 </form></div>
 <div class="modal top" id="acct-menu" hidden><div class="mcard" dir="rtl">
   <h2>حسابك</h2><p class="hint" id="acct-who"></p>
@@ -1593,7 +1608,7 @@ async function androidSave(name,blob){const A=window.WaraqaAndroid,id=A.begin(na
   const CH=3*256*1024;for(let o=0;o<blob.size;o+=CH){const b=new Uint8Array(await blob.slice(o,o+CH).arrayBuffer());let s='';for(let i=0;i<b.length;i+=8192)s+=String.fromCharCode.apply(null,b.subarray(i,i+8192));if(!A.chunk(id,btoa(s)))throw new Error('chunk')}
   if(!A.end(id))throw new Error('end')}
 window.waraqaBack=()=>{if(!$('#busy').hidden)return true;if(!$('#sheet').hidden){$('#ed-close').click();return true}const open=[...document.querySelectorAll('.modal')].find(m=>!m.hidden&&m.id!=='busy');
-  if(open){const c=open.querySelector('#sgc-cancel,#sig-cancel,#pw-cancel,#acct-cancel,#acct-close,#aik-close');if(c){c.click();return true}open.hidden=true;return true}
+  if(open){const c=open.querySelector('#sgc-cancel,#sig-cancel,#pw-cancel,#acct-cancel,#acct-close,#aik-close,#fg-cancel,#rs-cancel');if(c){c.click();return true}open.hidden=true;return true}
   if(current){goHome();return true}return false};
 async function saveFile(name,data){
   const dl=await getDl();
@@ -3132,6 +3147,22 @@ function acctMode(){const su=radioVal('acm')==='signup';$('#acct-name-f').hidden
 $$('input[name=acm]').forEach(r=>r.addEventListener('change',acctMode));
 $('#acct-btn').addEventListener('click',()=>{if(Store.user){$('#acct-who').textContent=(Store.user.name?Store.user.name+' · ':'')+Store.user.email;$('#acct-menu').hidden=false}else{$('#acct').hidden=false;acctMode();setTimeout(()=>$('#acct-email').focus(),30)}});
 $('#acct-cancel').addEventListener('click',()=>{$('#acct').hidden=true});
+$('#acct-forgot').addEventListener('click',()=>{$('#acct').hidden=true;$('#fg-email').value=$('#acct-email').value.trim();$('#fg-msg').textContent='';$('#fg-msg').style.color='';$('#forgot').hidden=false;setTimeout(()=>$('#fg-email').focus(),30)});
+$('#fg-cancel').addEventListener('click',()=>{$('#forgot').hidden=true;$('#acct').hidden=false});
+$('#forgot-form').addEventListener('submit',async e=>{e.preventDefault();const email=$('#fg-email').value.trim(),m=$('#fg-msg');m.style.color='';if(!email){m.textContent='اكتب البريد الإلكتروني';return}
+  const go=$('#fg-go');go.disabled=true;m.textContent='جارٍ الإرسال…';
+  try{await Store.req('POST','/api/forgot',{email});m.style.color='var(--ok,#1a7f4b)';m.textContent='لو البريد مسجّل عندنا، هيوصلك رابط خلال دقائق. افتح الرسالة واضغط الزر، وراجع مجلد السبام لو ما لقيتهاش.'}
+  catch(err){m.textContent=err.code==='mail_off'?'إرسال البريد لم يُفعّل بعد على هذا الموقع.':err.code==='mail_failed'?'تعذّر إرسال الرسالة الآن. حاول بعد قليل.':ACCT_ERR[err.code]||'تعذّر الاتصال بالخادم. حاول مرة أخرى'}
+  finally{go.disabled=false}});
+let resetTok=null;
+function resetCheck(){try{const u=new URL(location.href);const t=u.searchParams.get('reset');if(!t)return;resetTok=t;u.searchParams.delete('reset');history.replaceState(null,'',u.pathname+(u.search||'')+u.hash)}catch(_){return}
+  if(!Store.available){toast('افتح رابط إعادة التعيين على موقع ورقة');return}$('#rs-err').textContent='';$('#reset').hidden=false;setTimeout(()=>$('#rs-pw').focus(),30)}
+$('#rs-cancel').addEventListener('click',()=>{$('#reset').hidden=true;resetTok=null});
+$('#reset-form').addEventListener('submit',async e=>{e.preventDefault();const a=$('#rs-pw').value,b=$('#rs-pw2').value,er=$('#rs-err');
+  if(a.length<8){er.textContent=ACCT_ERR.weak_password;return}if(a!==b){er.textContent='كلمتا المرور غير متطابقتين';return}
+  const go=$('#rs-go');go.disabled=true;er.textContent='';
+  try{const d=await Store.req('POST','/api/reset',{token:resetTok,password:a});Store.user=d.user;Store.imgCache.clear();$('#reset').hidden=true;$('#rs-pw').value=$('#rs-pw2').value='';resetTok=null;renderAccount();toast('تم تغيير كلمة المرور، وسُجّل دخولك');await reloadAll()}
+  catch(err){er.textContent=err.code==='bad_token'?'الرابط انتهت صلاحيته أو استُخدم من قبل. اطلب رابطاً جديداً من «نسيت كلمة المرور».':ACCT_ERR[err.code]||'تعذّر الاتصال بالخادم. حاول مرة أخرى'}finally{go.disabled=false}});
 $('#acct-close').addEventListener('click',()=>{$('#acct-menu').hidden=true});
 $('#acct-form').addEventListener('submit',async e=>{e.preventDefault();const su=radioVal('acm')==='signup';const email=$('#acct-email').value.trim(),pw=$('#acct-pw').value;
   if(!email||!pw){$('#acct-err').textContent='اكتب البريد الإلكتروني وكلمة المرور';return}
@@ -4261,7 +4292,7 @@ async function buildSamplePdf(){
 
 /* ---------- init ---------- */
 paintIcons();buildPickers();buildHome();buildQuick();buildNav();syncConv();syncOut();syncSplit();stSync();$('#lt-date').value=today();
-Store.init().then(async()=>{renderAccount();await lhRestore();lhSync();await reloadAll();if(current==='letterhead')lhPreview();if(current==='letter')ltOpen()});
+Store.init().then(async()=>{renderAccount();resetCheck();await lhRestore();lhSync();await reloadAll();if(current==='letterhead')lhPreview();if(current==='letter')ltOpen()});
 const hashTool=(location.hash||'').slice(1);
 if(!libsOk){$('#libErr').hidden=false;return}
 getDl();
