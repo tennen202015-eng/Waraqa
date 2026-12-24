@@ -1,6 +1,8 @@
 name = "waraqa"
 main = "worker/index.js"
 compatibility_date = "2025-09-01"
+# Keep variables added in the Cloudflare dashboard (GMAIL_USER and others) on every deploy.
+keep_vars = true
 
 # The app itself (index.html) is served as static assets; everything under /api/ goes to the Worker.
 [assets]

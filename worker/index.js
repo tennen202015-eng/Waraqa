@@ -116,7 +116,7 @@ async function handleApi(req, env, url) {
   // header cross-site without a CORS preflight, which this API never approves.
   if (method !== 'GET' && method !== 'HEAD' && req.headers.get('x-waraqa') !== '1') throw new HttpErr(403, 'csrf');
 
-  if (path === '/api/health') return json({ ok: true, files: env.FILES ? 'r2' : 'd1', mail: mailConfigured(env) });
+  if (path === '/api/health') return json({ ok: true, files: env.FILES ? 'r2' : 'd1', mail: mailConfigured(env), mail_user: !!env.GMAIL_USER, mail_key: !!env.GMAIL_APP_PASSWORD });
 
   if (path === '/api/forgot' && method === 'POST') {
     const b = await readJson(req);
