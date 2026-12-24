@@ -415,7 +415,9 @@ details.lt-more summary{cursor:pointer;font-weight:600;font-size:14px}
 .inv p{margin:0}
 .inv .en{font-size:.82em;color:#6b7280;margin-inline-start:6px}
 .inv .ph .en,.inv th .en{display:block;margin:0;font-weight:500}
-.inv-head{display:flex;justify-content:space-between;align-items:flex-start;gap:16px;margin-bottom:10px}
+.inv-head{display:grid;grid-template-columns:96px minmax(0,1fr) 96px;align-items:center;gap:12px;margin-bottom:10px}
+.inv-title{grid-column:2;text-align:center}
+.inv-qr{grid-column:3;justify-self:end}
 .inv-title h1{margin:0;font-size:24px;line-height:1.3;color:#2952cc;font-weight:700}
 .inv-title .en-t{font-size:13px;color:#6b7280;font-weight:600;letter-spacing:.02em}
 .inv-qr{width:96px;height:96px;display:block;flex:none}
@@ -1262,7 +1264,7 @@ body.cat-view #groups .group>h2{display:none}
   <div class="field"><label for="acct-pw">كلمة المرور</label><input type="password" id="acct-pw" autocomplete="current-password" dir="ltr"><span class="hint" id="acct-pw-hint" hidden>8 أحرف على الأقل</span></div>
   <p class="acct-err" id="acct-err" role="alert"></p>
   <div class="prow2"><button class="btn primary" type="submit" id="acct-go">دخول</button><button class="btn" type="button" id="acct-cancel">إلغاء</button></div>
-  <p class="hint">الحساب يحفظ قوالبك وتوقيعاتك وخطاباتك لتجدها على أي جهاز. الملفات التي تحولها أو تعدلها لا تُرفع.</p>
+  <p class="hint">الحساب يحفظ قوالبك وتوقيعاتك وخطاباتك وسيرك الذاتية وفواتيرك لتجدها على أي جهاز. الملفات التي تحولها أو تعدلها لا تُرفع.</p>
 </form></div>
 <div class="modal top" id="acct-menu" hidden><div class="mcard" dir="rtl">
   <h2>حسابك</h2><p class="hint" id="acct-who"></p>
@@ -3705,11 +3707,11 @@ async function docxInvoice(d,hdr,ftr,sigs,qrPng){const z=new JSZip(),rels=[],C=i
   const TR=(cells,hdr)=>'<w:tr>'+(hdr?'<w:trPr><w:tblHeader/></w:trPr>':'')+cells.join('')+'</w:tr>';
   const W=9638;let body='';
   // title + qr
-  const titleP=T2(T.ar,{b:true,sz:36,c:acc,after:0})+(bi?T2(T.en,{b:true,sz:22,c:'666666',ltr:false,after:60}):'');
+  const titleP=T2(T.ar,{b:true,sz:36,c:acc,after:0,jc:'center'})+(bi?T2(T.en,{b:true,sz:22,c:'666666',ltr:false,after:60,jc:'center'}):'');
   const meta=[[ 'رقم المستند','No.',d.no],['التاريخ','Date',fmtDay(d.date)]];if(T.due&&d.due)meta.push([T.due,d.type==='quote'?'Valid until':'Due date',fmtDay(d.due)]);
   const metaP=meta.map(([a,e,v])=>P(run(lab(a,e)+': ',{b:true,sz:19,c:'555555'})+run(v||'',{sz:19,ltr:false}),{after:20})).join('');
   const qrCell=qrPng?P(img(qrPng.blob,qrPng.w,qrPng.h,105,105),{jc:'left',after:0}):P('');
-  body+=tbl([TR([cell(titleP+metaP,W-2000),cell(qrCell,2000)])],[W-2000,2000],{borders:false});
+  body+=tbl([TR([cell(P(''),2000),cell(titleP,W-4000),cell(qrCell,2000)])],[2000,W-4000,2000],{borders:false})+P('',{after:60})+metaP;
   body+=P('',{after:120});
   const party=(ar,en,nm,vat,cr,addr,ct)=>T2(lab(ar,en),{b:true,sz:18,c:acc,after:20})+T2(nm||'—',{b:true,sz:22,after:20})+(vat?T2(lab('الرقم الضريبي','VAT No.')+': '+vat,{sz:19,after:10}):'')+(cr?T2(lab('السجل التجاري','CR No.')+': '+cr,{sz:19,after:10}):'')+(addr?T2(addr,{sz:19,after:10}):'')+(ct?T2(ct,{sz:19,after:0,ltr:true}):'');
   body+=tbl([TR([cell(party(d.type==='po'?'المشتري':'البائع',d.type==='po'?'Buyer':'Seller',d.s_name,d.s_vat,d.s_cr,d.s_addr,d.s_contact),W/2,{fill:'F6F7FB'}),cell(party(T.client,d.type==='po'?'Supplier':'Customer',d.c_name,d.c_vat,'',d.c_addr,d.c_contact),W/2,{fill:'F6F7FB'})])],[W/2,W/2]);
